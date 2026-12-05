@@ -89,3 +89,11 @@ quantity out of range (exception 3) and a function code without a handler
 `clientUnitIdCheck` has no case in `tests/cases.tsv`, since no reference server
 answers with a wrong unit identifier. `main_test.go` checks it against a scripted
 peer.
+
+`--connect-timeout-ms` and `--timeout-ms` accept up to 3600000 (1 h), but
+go-modbus caps both at its `MaxTimeout` of 10 minutes. It caps `Timeout` since
+v1.32.0 and `DialTimeout` since v1.33.0. Above 600000, the client ends with
+exit 1 and error code `failed`, carrying go-modbus's configuration error,
+before it connects. Images of earlier go-modbus versions accepted these values.
+The harness passes at most 5000. `TestTimeoutsAboveTheModbusCap` covers both
+flags.
