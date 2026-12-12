@@ -1,4 +1,4 @@
-github.com/otfabric/go-modbus v1.34.1 h1:euv6NYEoEUJ3DRxjy0RoeoHxxpDUMpgeRsp9YD6NZTY=
-github.com/otfabric/go-modbus v1.34.1/go.mod h1:9UIaiEp4EKZssH7eAkcHBXvr3Vv9rQZ5/I48LVlrq4A=
+github.com/otfabric/go-modbus v1.35.0 h1:1XysPIl0tqNeoKQBzMhb2cXM2mMgel++4JWvDomJk5s=
+github.com/otfabric/go-modbus v1.35.0/go.mod h1:9UIaiEp4EKZssH7eAkcHBXvr3Vv9rQZ5/I48LVlrq4A=
 github.com/otfabric/go-serial v0.7.0 h1:ZPexAGdvZUNniyTituy3v/YOQQHAAxq7or7lSqWrqtE=
 github.com/otfabric/go-serial v0.7.0/go.mod h1:CGEz7RtffVDY/EBU8oN/ydSCjMOdtRpB0LNTc8BmSUQ=
