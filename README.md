@@ -6,8 +6,8 @@ Test Modbus libraries against established implementations: libmodbus, PyModbus, 
 | Adapter | Implementation | Version | Language | Server | Client | Image |
 |---------|----------------|---------|----------|:------:|:------:|-------|
 | `libmodbus` | [libmodbus](https://github.com/stephane/libmodbus) | v3.2.0 | C | yes | yes | `ghcr.io/otfabric/modbus-interop-libmodbus` |
-| `pymodbus` | [PyModbus](https://github.com/pymodbus-dev/pymodbus) | 3.16.1 | Python | yes | yes | `ghcr.io/otfabric/modbus-interop-pymodbus` |
-| `digitalpetri` | [digitalpetri/modbus](https://github.com/digitalpetri/modbus) | 2.1.6 | Java | yes | yes | `ghcr.io/otfabric/modbus-interop-digitalpetri` |
+| `pymodbus` | [PyModbus](https://github.com/pymodbus-dev/pymodbus) | 3.17.0 | Python | yes | yes | `ghcr.io/otfabric/modbus-interop-pymodbus` |
+| `digitalpetri` | [digitalpetri/modbus](https://github.com/digitalpetri/modbus) | 2.2.0 | Java | yes | yes | `ghcr.io/otfabric/modbus-interop-digitalpetri` |
 | `nmodbus` | [NModbus](https://github.com/NModbus/NModbus) | 3.0.83 | C# | yes | yes | `ghcr.io/otfabric/modbus-interop-nmodbus` |
 | `tokiomodbus` | [tokio-modbus](https://github.com/slowtec/tokio-modbus) | 0.17.0 | Rust | yes | yes | `ghcr.io/otfabric/modbus-interop-tokiomodbus` |
 | `j2mod` | [j2mod](https://github.com/steveohara/j2mod) | 3.4.0 | Java | yes | yes | `ghcr.io/otfabric/modbus-interop-j2mod` |

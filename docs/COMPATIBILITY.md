@@ -10,8 +10,8 @@ capabilities come from `print-capabilities` of each image.
 | Adapter | Upstream | Version | Released | Licence | Language |
 |---------|----------|---------|----------|---------|----------|
 | `libmodbus` | [libmodbus](https://github.com/stephane/libmodbus) | v3.2.0 (`a9b025d1`) | 2026-07-02 | LGPL-2.1-or-later | C |
-| `pymodbus` | [PyModbus](https://github.com/pymodbus-dev/pymodbus) | 3.16.1 | 2026-10-11 | BSD-3-Clause | Python |
-| `digitalpetri` | [digitalpetri/modbus](https://github.com/digitalpetri/modbus) | 2.1.6 | 2026-08-08 | EPL-2.0 | Java |
+| `pymodbus` | [PyModbus](https://github.com/pymodbus-dev/pymodbus) | 3.17.0 | 2026-12-23 | BSD-3-Clause | Python |
+| `digitalpetri` | [digitalpetri/modbus](https://github.com/digitalpetri/modbus) | 2.2.0 | 2026-11-07 | EPL-2.0 | Java |
 | `nmodbus` | [NModbus](https://github.com/NModbus/NModbus) | 3.0.83 | 2026-04-16 | MIT | C# |
 | `tokiomodbus` | [tokio-modbus](https://github.com/slowtec/tokio-modbus) | 0.17.0 | 2025-10-22 | MIT OR Apache-2.0 | Rust |
 | `j2mod` | [j2mod](https://github.com/steveohara/j2mod) | 3.4.0 (`d7861c90`) | 2026-09-06 | Apache-2.0 | Java |
@@ -32,12 +32,13 @@ Linux against a small Arduino-core layer with no Modbus logic
 settings changed (frame size 253, 16 clients, no one-connection-per-address
 rule, timeouts from `--timeout-ms`).
 
-Two adapters need at least their pinned release, because they use an API
-that is new in it: `digitalpetri` (raw request hooks, 2.1.6) and
-`tokiomodbus` (Read Device Identification, 0.16.4; 0.16.2 to 0.16.5 are
+Three adapters need at least their pinned release, because they use an API
+that is new in it: `pymodbus` (one PDU class per function, 3.17.0),
+`digitalpetri` (register values as bytes, typed exception for a lost
+connection, 2.2.0) and `tokiomodbus` (Read Device Identification, 0.16.4; 0.16.2 to 0.16.5 are
 yanked). `nmodbus` needs 3.0.83 for its device-identification client types;
-NModbus 4.0 is a pre-release of a different API. `libmodbus` and `pymodbus`
-also build and pass on the release before (v3.1.12 and 3.15.0).
+NModbus 4.0 is a pre-release of a different API. `libmodbus`
+also builds and passes on the release before (v3.1.12).
 
 ## Capabilities
 
@@ -47,7 +48,7 @@ also build and pass on the release before (v3.1.12 and 3.15.0).
 | Transports (server) | tcp | tcp | tcp | tcp | tcp | tcp, udp, rtu-over-tcp | tcp, rtu-over-tcp | tcp, rtu-over-tcp | tcp, udp, rtu-over-tcp |
 | Transports (client) | tcp | tcp | tcp | tcp | tcp | tcp, udp, rtu-over-tcp | tcp, rtu-over-tcp | tcp, rtu-over-tcp | tcp, udp, rtu-over-tcp |
 | `serverUnitIdFiltering` | yes ¹ | yes ¹ | yes ¹ | yes ¹ | yes | yes ¹ | yes ¹ | yes ¹ | **no** |
-| `serverQuantityCheck` | yes | **no** | yes ¹ | yes ¹ | yes | yes ¹ | **no** | yes ¹ | **no** |
+| `serverQuantityCheck` | yes | yes | yes ¹ | yes ¹ | yes | yes ¹ | **no** | yes ¹ | **no** |
 | `serverMaskWrite` | yes | yes | yes | **no** | yes | yes | **no** | yes | **no** |
 | `serverReadWriteMultiple` | yes | yes | yes | yes | yes | yes | **no** | yes | **no** |
 | `serverDeviceIdentification` | **no** | yes | **no** | **no** | yes | **no** | yes ¹ | **no** | **no** |
@@ -87,7 +88,7 @@ length one byte short (see [Findings](#findings)); the adapter answers
 exception 1.
 
 FC08, FC17, FC20, FC21 and FC24 differ most between the stacks. No stack
-but PyModbus has typed support for all of them; digitalpetri/modbus 2.1.6
+but PyModbus has typed support for all of them; digitalpetri/modbus 2.2.0
 has none. tokio-modbus has typed FC20, FC21 and FC24 on its main branch, not
 yet released. Where a library offers only raw bytes for a function, the
 adapter does not encode it: `raw` sends it instead.
@@ -107,13 +108,15 @@ document for a case. Pairings that both declare `udp` or `rtu-over-tcp` run
 over that transport as well: j2mod and modbus4j over `udp`, j2mod, jsmodbus,
 modbus-esp8266 and modbus4j over `rtu-over-tcp`.
 
-With the pins above, on linux/arm64 (2026-11-08): **9453 pass, 0 fail, 5007
-unsupported, 0 known differences**. There is no disagreement between any two
-stacks. A pairing skips the cases whose features it lacks; the largest groups:
+All pairings on linux/arm64 on 2026-11-08, with pymodbus 3.16.1 and
+digitalpetri 2.1.6: **9453 pass, 0 fail, 5007 unsupported, 0 known
+differences**. With the pins above, the nine pairings of pymodbus,
+digitalpetri and libmodbus on 2026-12-24: 1076 pass, 0 fail; CI runs all
+pairings on every change. There is no disagreement between any two stacks. A pairing skips the cases whose features it lacks; the largest groups:
 
 | Skipped for | Cases |
 |-------------|-------|
-| any client against the `pymodbus`, `jsmodbus` and `modbus4j` servers | the `serverQuantityCheck` cases |
+| any client against the `jsmodbus` and `modbus4j` servers | the `serverQuantityCheck` cases |
 | `nmodbus`, `jsmodbus` as client or server; the `modbus4j` server | FC22 |
 | `jsmodbus`, `modbus4j` as client or server | FC23 |
 | `libmodbus`, `digitalpetri`, `j2mod`, `modbusesp`, `modbus4j` servers; the `libmodbus`, `digitalpetri`, `modbusesp`, `modbus4j` clients; the `nmodbus` server | FC43 |
@@ -140,34 +143,21 @@ talks to a real deployment of one of these stacks rather than to the adapter.
 
 | Situation | libmodbus | PyModbus | digitalpetri | NModbus | tokio-modbus |
 |-----------|-----------|----------|--------------|---------|--------------|
-| Unknown function code (spec: exception 1) | exception 1, after sleeping for the response timeout and flushing the socket | answers function `0x80`, exception 1 | closes | closes | passed to the service |
-| Request for another unit id | served like its own | exception 4 | silence | silence | passed to the service |
-| FC03 quantity 0 or 126 (spec: exception 3) | exception 3, after the same sleep | function `0x80`, exception 1 | exception 3 | 0 and 126..127 are served, more closes | exception 3 from the service |
-| FC05 value other than `0000`/`FF00` (spec: exception 3) | exception 3 | accepted as ON | accepted as ON | accepted as OFF | closes |
+| Unknown function code (spec: exception 1) | exception 1, after sleeping for the response timeout and flushing the socket | exception 1 | closes | closes | passed to the service |
+| Request for another unit id | served like its own | exception 11; unit id 0 is served by the first device | silence | silence | passed to the service |
+| FC03 quantity 0 or 126 (spec: exception 3) | exception 3, after the same sleep | exception 3 | exception 3 | 0 and 126..127 are served, more closes | exception 3 from the service |
+| FC05 value other than `0000`/`FF00` (spec: exception 3) | exception 3 | exception 3 | accepted as ON | accepted as OFF | closes |
 | FC16 quantity 124 (spec: exception 3) | exception 3 | exception 3 | served | served up to 127 | closes |
-| FC15/FC16 byte count that does not match the quantity | too small: exception 3; FC15 too large: served | not probed | too small: closes | not checked | FC15 too small: **the connection task panics**; FC16: closes |
+| FC15/FC16 byte count that does not match the quantity | too small: exception 3; FC15 too large: served | too small: exception 3 | too small: closes | not checked | FC15 too small: **the connection task panics**; FC16: closes |
 | FC23 with a valid write and an invalid read range | not probed | exception 2, but the write has happened | not probed | exception 2, but the write has happened | from the service |
 | Address outside the device | from the mapping | bit blocks are padded to 16 and the padding is readable | none: a sparse 0..65535 image | from the data store | from the service |
 
 The table is what the libraries do **as shipped**, not what the images do.
-The adapters correct the first three rows (except the PyModbus quantity
-answer, which is why it declares `serverQuantityCheck` false), the FC23 row
-and the last row. The `digitalpetri` and `nmodbus` adapters also answer the
+The adapters correct the first three rows, the FC23 row and the last row. The `digitalpetri` and `nmodbus` adapters also answer the
 invalid writes of the middle rows with exception 3, because their check sits
 in front of every request; the other three images answer those as their
 library does. Invalid writes are therefore not in the self-tests, and a
 consumer should not rely on what an image does with one.
-
-### PyModbus answers with function code 0x80
-
-For a function code it does not know, and for a read whose quantity is 0 or
-above the maximum, PyModbus 3.16.1 answers `80 01`: function code `0x80`
-instead of the request's function code plus `0x80`, and exception 1 also
-where the spec asks for 3. A client that validates the function code of a
-response reports this as an invalid response (libmodbus and NModbus do); the
-PyModbus client itself closes the connection on it. The adapter registers a
-handler for every unknown function code, so those are answered correctly;
-the quantity answers are left as they are.
 
 ### tokio-modbus server panics on a short FC15 request
 
@@ -196,13 +186,14 @@ as the adapter is; with `panic = "abort"` the server process ends.
 
 ### PyModbus
 
-- Two requests in one TCP segment: only the first is answered.
-- The client does not check the function code, the number of values or the
-  echo of a write. Frames with the wrong unit or transaction identifier are
+- The client does not check the number of values or the echo of a write.
+  Frames with the wrong unit or transaction identifier are
   dropped silently, so the caller sees a timeout.
+- A request whose length does not fit its function is answered with
+  exception 1.
 - The client sleeps 100 ms after every successful connect.
 - FC43/14 always reports conformity level `0x83` as shipped (the adapter
-  reports the level of the fixture), and read code 0 gets exception 4.
+  reports the level of the fixture).
 - FC43/14 stream access starting at an object the device does not have is
   answered with no objects; the spec restarts at object 0.
 
@@ -210,9 +201,9 @@ as the adapter is; with `panic = "abort"` the server process ends.
 
 - The library has no FC43, although its `FunctionCode` enum names it.
 - The client matches responses by transaction identifier only; unit and
-  protocol identifier, write echoes and byte counts are not checked. A
-  pending request is not failed when the connection closes: it runs into its
-  timeout.
+  protocol identifier are not checked. Write echoes and byte counts are, and
+  a pending request fails when the connection closes (both since 2.2.0).
+- The client refuses to send a request whose address range runs past 65535.
 - FC23 with read quantity 126 is answered with a 254-byte PDU, one more than
   the protocol allows.
 - A request with a non-zero protocol identifier is served.
@@ -380,31 +371,20 @@ What the libraries do with FC08, FC17, FC20, FC21 and FC24, as shipped:
 
 Details:
 
-- **PyModbus server, FC20:** the request decoder takes the record length in
-  registers for a length in bytes and halves it, so a request for an odd
-  number of registers is answered `80 01` and never reaches the device. The
-  self-tests read even lengths only; a consumer should do the same against
-  this server.
-- **PyModbus server, FC08:** an unknown sub-function is answered with
-  exception 4 as shipped; the adapter answers exception 1.
 - **PyModbus server, FC20/FC21:** the request decoders drop the reference
   type, so a sub-request with a type other than 6 is served as type 6 (and an
   FC21 echo carries 06); the spec asks for exception 2. Not in the
   self-tests; a consumer should not rely on it.
 - **PyModbus server, FC17 as shipped** answers the identity objects joined by
-  `-`, or `Pymodbus`, with the run indicator on; the adapter answers the
+  `-`, or `Pymodbus-PM-3.17.0`, with the run indicator on; the adapter answers the
   fixture.
 - **PyModbus client, FC17:** the last byte inside the byte count is taken as
   the run indicator, so additional data ends up in the server ID, and a run
   indicator other than 00/FF is lost.
-- **PyModbus client, FC08:** for sub-functions other than 0 the data is
-  decoded as words, an odd length padded with ASCII `0`; the adapter cuts it
-  back to the frame.
-- **PyModbus client, FC20/FC24:** `FileRecord.record_length` is in bytes on
-  the request side; the FC24 decoder ignores the byte count and the limit of
-  31 values. The adapter checks both.
-- **PyModbus client, FC17:** 3.15.0 put the run indicator into the server
-  ID; fixed in 3.16.1.
+- **PyModbus client, FC08:** Return Query Data without data cannot be sent
+  with its class; the adapter derives its own.
+- **PyModbus client, FC24:** the decoder does not check the limit of 31
+  values; the adapter does.
 - **NModbus client, FC21:** only the file and record number of the echo are
   compared: an echo with another reference type or other data is accepted.
 - **NModbus server, FC08:** the library's service keeps exactly one data

@@ -133,10 +133,7 @@ def capabilities() -> dict:
         "roles": {"server": True, "client": True},
         "features": {
             "serverUnitIdFiltering": True,
-            # PyModbus rejects a quantity of 0 or above the maximum of FC01..FC04
-            # and FC15 while decoding and answers with function code 0x80 and
-            # exception 1, not with exception 3.
-            "serverQuantityCheck": False,
+            "serverQuantityCheck": True,
             "serverMaskWrite": True,
             "serverReadWriteMultiple": True,
             "serverDeviceIdentification": True,

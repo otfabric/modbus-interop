@@ -14,7 +14,7 @@
 # Hub serves exactly the same images.
 ARG BASE_REGISTRY=docker.io/library
 ARG RUST_DIGEST=sha256:2752b332db73fdbb7dc576f06c82ed1f312005784ef913d7e04a28f5f55dc581
-ARG DEBIAN_DIGEST=sha256:f6b08b09a05725f9431502d3b5714f5c4576e82c1a84fa1debe0c24a7e0c3ec4
+ARG DEBIAN_DIGEST=sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 
 # ---------------------------------------------------------------------------
 # Stage 1: the adapter, with tokio-modbus and its dependencies linked in

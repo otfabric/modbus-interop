@@ -14,7 +14,7 @@
 # Docker Hub serves exactly the same images (see the Makefile).
 ARG BASE_REGISTRY=docker.io/library
 # debian:trixie-slim, the multi-arch index (linux/amd64 and linux/arm64).
-ARG DEBIAN_DIGEST=sha256:f6b08b09a05725f9431502d3b5714f5c4576e82c1a84fa1debe0c24a7e0c3ec4
+ARG DEBIAN_DIGEST=sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 
 # The upstream release, as its git tag, and the commit that tag names.
 ARG UPSTREAM_VERSION=4.1.1

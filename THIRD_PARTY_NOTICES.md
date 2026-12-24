@@ -44,7 +44,7 @@ Licence texts in the image: `/licenses/libmodbus/COPYING.LESSER` with
 
 | Component | Version | Licence | Source |
 |-----------|---------|---------|--------|
-| PyModbus | 3.16.1 (wheel `sha256:bb433f7417280bdea1190d95495aa6fb8e1fa8e0d720c436922b270bc378024c`) | BSD-3-Clause | https://github.com/pymodbus-dev/pymodbus |
+| PyModbus | 3.17.0 (wheel `sha256:92f26f6e7b3a1322b37e15c0a824e5a5d3eb193a146ca7314c354b3ac777e090`) | BSD-3-Clause | https://github.com/pymodbus-dev/pymodbus |
 | CPython | 3.14.8 | PSF-2.0 | https://www.python.org |
 | Adapter | this repository, `adapters/pymodbus/` | MIT | https://github.com/otfabric/modbus-interop |
 | Base system | Debian trixie-slim (python image) | various; see `/usr/share/doc/*/copyright` in the image | https://www.debian.org |
@@ -55,11 +55,11 @@ Licence texts in the image: `/licenses/pymodbus/`, `/licenses/python/LICENSE.txt
 
 | Component | Version | Licence | Source |
 |-----------|---------|---------|--------|
-| digitalpetri/modbus (`modbus`, `modbus-tcp`) | 2.1.6 | EPL-2.0 | https://github.com/digitalpetri/modbus |
-| netty-channel-fsm | 1.0.2 | EPL-2.0 | https://github.com/digitalpetri/netty-channel-fsm |
+| digitalpetri/modbus (`modbus`, `modbus-tcp`) | 2.2.0 | EPL-2.0 | https://github.com/digitalpetri/modbus |
+| netty-channel-fsm | 1.0.4 | EPL-2.0 | https://github.com/digitalpetri/netty-channel-fsm |
 | strict-machine | 1.0.0 | EPL-2.0 | https://github.com/digitalpetri/strict-machine |
-| Netty (buffer, codec, common, handler, resolver, transport, transport-native-unix-common) | 4.1.136.Final | Apache-2.0 | https://netty.io |
-| slf4j-api, slf4j-simple | 2.0.18 | MIT | https://www.slf4j.org |
+| Netty (buffer, codec, common, handler, resolver, transport, transport-native-unix-common) | 4.1.139.Final | Apache-2.0 | https://netty.io |
+| slf4j-api, slf4j-simple | 2.0.20 | MIT | https://www.slf4j.org |
 | Gson | 2.14.0 | Apache-2.0 | https://github.com/google/gson |
 | error_prone_annotations | 2.48.0 | Apache-2.0 | https://github.com/google/error-prone |
 | Eclipse Temurin JRE | 25.0.4.1+1 | GPL-2.0 with Classpath Exception | https://adoptium.net |

@@ -2,7 +2,9 @@
 package org.otfabric.modbusinterop.digitalpetri;
 
 import com.digitalpetri.modbus.client.ModbusTcpClient;
+import com.digitalpetri.modbus.exceptions.ModbusConnectionLostException;
 import com.digitalpetri.modbus.exceptions.ModbusException;
+import com.digitalpetri.modbus.exceptions.ModbusNotConnectedException;
 import com.digitalpetri.modbus.exceptions.ModbusResponseException;
 import com.digitalpetri.modbus.pdu.MaskWriteRegisterRequest;
 import com.digitalpetri.modbus.pdu.MaskWriteRegisterResponse;
@@ -158,8 +160,8 @@ final class ClientCommand {
                 config.setConnectPersistent(false);
                 config.setReconnectLazy(true);
             });
-            // The library does not fail a pending request when the connection closes: it lets
-            // the request time out. Its connection listener tells the two apart.
+            // The library fails a pending request when the connection closes (since 2.2.0). The
+            // listener is there for a connection that is lost between two requests of --repeat.
             CompletableFuture<Object> lost = new CompletableFuture<>();
             transport.addConnectionListener(new NettyTcpClientTransport.ConnectionListener() {
                 @Override
@@ -207,13 +209,21 @@ final class ClientCommand {
                         exception.addProperty("code", rejected.getExceptionCode());
                     } else if (cause instanceof TimeoutException) {
                         errorCode = "timeout";
-                    } else if (cause instanceof ConnectionLost || cause instanceof IOException) {
+                    } else if (cause instanceof ConnectionLost
+                            || cause instanceof ModbusConnectionLostException
+                            || cause instanceof ModbusNotConnectedException
+                            || cause instanceof IOException) {
                         errorCode = "connection-lost";
+                    } else if (cause instanceof IllegalArgumentException) {
+                        // The library validates a request before it sends it: an address range
+                        // that runs past 65535. What its response decoder refuses is a
+                        // ModbusMalformedResponseException.
+                        errorCode = "failed";
                     } else if (cause instanceof InvalidResponse
                             || cause instanceof ModbusException
                             || cause instanceof RuntimeException) {
-                        // ModbusException: the library saw an empty PDU or another function code.
-                        // RuntimeException: its decoder ran out of bytes or met a wrong type.
+                        // ModbusMalformedResponseException: the library saw an empty PDU, another
+                        // function code, a wrong length or an echo that differs.
                         errorCode = "invalid-response";
                     } else {
                         errorCode = "failed";
@@ -349,10 +359,12 @@ final class ClientCommand {
                         throw unexpected(answer);
                     }
                     echo("address", address, r.address());
-                    echo("value", value, r.value());
+                    // The library's value is bytes of any length; a register is two of them.
+                    int written = registers(r.value(), 1).get(0).getAsInt();
+                    echo("value", value, written);
                     JsonObject response = response(6);
                     response.addProperty("address", r.address());
-                    response.addProperty("value", r.value());
+                    response.addProperty("value", written);
                     return response;
                 });
             }
@@ -499,8 +511,8 @@ final class ClientCommand {
     }
 
     /**
-     * The library decodes a write response and hands it over without comparing it with the
-     * request, so the comparison is made here: an echo that differs is not the normal response.
+     * An echo that differs is not the normal response. The library compares a write response with
+     * its request since 2.2.0; the comparison here stays as the check on what it hands over.
      */
     private static void echo(String what, int sent, int received) throws InvalidResponse {
         if (sent != received) {
