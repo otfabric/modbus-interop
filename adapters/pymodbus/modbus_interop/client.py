@@ -15,9 +15,8 @@ import time
 
 from pymodbus.client import AsyncModbusTcpClient
 from pymodbus.exceptions import ConnectionException, ModbusException, ModbusIOException
-from pymodbus.pdu import ModbusPDU
-from pymodbus.pdu.diag_message import DiagnosticBase
-from pymodbus.pdu.file_message import FileRecord
+from pymodbus.pdu import DefinePDU, FileRecord, ModbusPdu
+from pymodbus.pdu.diag_message import PDUdiagnostic
 
 from . import ADAPTER, SCHEMA_VERSION
 
@@ -66,23 +65,47 @@ class DeviceException(Exception):
         self.code = code
 
 
-def raw_pdu_class(function: int) -> type[ModbusPDU]:
+def raw_pdu_class(function: int) -> type[ModbusPdu]:
     """A PDU class that carries the bytes after the function code unchanged."""
 
-    class RawPDU(ModbusPDU):
+    class RawPdu(ModbusPdu):
         function_code = function
 
-        def __init__(self, data: bytes = b"", dev_id: int = 1, transaction_id: int = 0) -> None:
-            super().__init__(dev_id=dev_id, transaction_id=transaction_id)
+        def __init__(self, *args, data: bytes = b"", **kwargs) -> None:
+            super().__init__(*args, **kwargs)
             self.data = data
 
-        def encode(self) -> bytes:
-            return self.data
+        @classmethod
+        def calculatePduSize(cls, is_request, data):
+            return len(data)
 
-        def decode(self, data: bytes) -> None:
-            self.data = bytes(data)
+        def to_bytes(self) -> bytes:
+            return self.preamble() + self.data
 
-    return RawPDU
+        def from_bytes(self, data: bytes) -> str | None:
+            self.data = bytes(data[2:])
+            return None
+
+    return RawPdu
+
+
+def diagnostic_class(sub_function: int) -> type[ModbusPdu]:
+    """The library's diagnostics PDU for one sub-function, with data of any
+    length: PyModbus itself takes two bytes, and only the sub-functions of the
+    specification."""
+
+    class DiagnosticPdu(PDUdiagnostic):
+        sub_function_code = sub_function
+
+        def __init__(self, *args, data: bytes = b"", **kwargs) -> None:
+            super().__init__(*args, **kwargs)
+            self.message = data
+
+        @classmethod
+        def calculatePduSize(cls, is_request, data):
+            return len(data) if len(data) >= 4 else 0
+
+    return DiagnosticPdu
 
 
 class Session:
@@ -126,7 +149,7 @@ class Session:
             trace_connect=self.on_connect,
         )
         if self.raw_class is not None:
-            self.client.register(self.raw_class)
+            DefinePDU.add(self.raw_class)
         try:
             ok = await self.client.connect()
         except (OSError, asyncio.TimeoutError, ModbusException) as exc:
@@ -144,7 +167,7 @@ class Session:
             self.client.close()
 
     # --- one request -------------------------------------------------------------
-    async def exchange(self, function: int, call) -> ModbusPDU:
+    async def exchange(self, function: int, call) -> ModbusPdu:
         """Send one request and return the normal response PDU."""
         assert self.client is not None
         if self.lost.is_set() or not self.client.connected:
@@ -310,7 +333,7 @@ class Session:
             return {"function": 24, "registers": values}
         if op == "raw":
             assert self.raw_class is not None
-            request = self.raw_class(p["data"], dev_id=unit)
+            request = self.raw_class(True, unit, data=p["data"])
             r = await self.exchange(p["function"], lambda: c.execute(False, request))
             data = getattr(r, "data", None)
             self.check(isinstance(data, (bytes, bytearray)), "the response was not decoded as a raw PDU")
@@ -327,33 +350,20 @@ class Session:
 
     async def diagnostics(self) -> dict:
         """FC08 with any sub-function: Return Query Data is the library's
-        own method, any other sub-function its DiagnosticBase with the
+        own method, any other sub-function its diagnostics PDU with the
         sub-function set."""
         c, p, unit = self.client, self.params, self.unit_id
         assert c is not None
         sub, data = p["sub_function"], p["data"]
-        if sub == RETURN_QUERY_DATA:
+        if sub == RETURN_QUERY_DATA and data:
             r = await self.exchange(8, lambda: c.diag_query_data(data, device_id=unit))
         else:
-            request = DiagnosticBase(message=data, dev_id=unit)
-            request.sub_function_code = sub
-            r = await self.exchange(8, lambda: c.execute(False, request))
+            cls = diagnostic_class(sub)
+            DefinePDU.add(cls)
+            r = await self.exchange(8, lambda: c.execute(False, cls(True, unit, data=data)))
         self.check(r.sub_function_code == sub,
                    f"the response is for sub-function {r.sub_function_code}, request was {sub}")
-        message = r.message
-        if isinstance(message, (bytes, bytearray)):
-            answer = bytes(message)
-        elif isinstance(message, int):
-            answer = message.to_bytes(2, "big")
-        elif isinstance(message, (list, tuple)):
-            answer = b"".join(int(v).to_bytes(2, "big") for v in message)
-        else:
-            answer = b""
-        # PyModbus decodes the data of other sub-functions as registers and
-        # pads an odd length; the frame says how many bytes there were.
-        pdu = self.response_pdu()
-        if pdu is not None and sub != RETURN_QUERY_DATA:
-            answer = answer[: max(len(pdu) - 3, 0)]
+        answer = bytes(r.message)
         if sub == RETURN_QUERY_DATA:
             self.check(answer == data, "the response does not echo the query data")
         return {"function": 8, "subFunction": int(r.sub_function_code), "data": answer.hex()}

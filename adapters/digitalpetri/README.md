@@ -7,7 +7,7 @@ library for Java built on Netty, behind the
 | | |
 |---|---|
 | Upstream | `com.digitalpetri.modbus:modbus-tcp` (with `modbus`) from Maven Central |
-| Version | 2.1.6 (tag `v2.1.6`, commit `0599935194c38c54c540293de2501ad3fe47da50`, released 2026-08-08) |
+| Version | 2.2.0 (tag `v2.2.0`, commit `f94f45d8a4b84a431162e9e6c824e1e0e5066ff5`, released 2026-11-07) |
 | Licence | EPL-2.0 |
 | Engine | its own (`independentEngine: true`) |
 | Roles | server and client |
@@ -17,9 +17,9 @@ The 2.x line is a rewrite of 1.x (`modbus-master-tcp`, `modbus-slave-tcp`,
 last release 1.2.2): other artifacts, another API. This adapter is written
 against 2.x.
 
-Other jars in the image: Netty 4.1.136.Final, netty-channel-fsm 1.0.2,
-strict-machine 1.0.0 and slf4j-api 2.0.18 (all at the versions the upstream
-POM names; the adapter does not override them), slf4j-simple 2.0.18 (the
+Other jars in the image: Netty 4.1.139.Final, netty-channel-fsm 1.0.4,
+strict-machine 1.0.0 and slf4j-api 2.0.20 (all at the versions the upstream
+POM names; the adapter does not override them), slf4j-simple 2.0.20 (the
 library's logging, to stderr) and Gson 2.14.0 with its
 error_prone_annotations 2.48.0 (the JSON documents). `/licenses/NOTICE.txt`
 in the image maps each to its licence text.
@@ -51,15 +51,17 @@ exception response:
 
 `Device` wraps `ReadWriteModbusServices` rather than extending it because its
 write methods do not declare `ModbusResponseException`: a subclass cannot
-refuse a write with an exception response.
+refuse a write with an exception response (only `writeSingleRegister` can,
+since 2.2.0).
 
 `Device` also implements `RawModbusTcpServices` (new in 2.1.6), the hook the
 library offers every request PDU to before decoding it. It is used for one
 thing: a function code the library cannot decode is answered with exception 1
 (see the findings for what happens without it). The ten functions the library
 decodes pass through to the typed methods. Because of this hook, and of
-`ModbusTcpClient.sendRaw` for the `raw` operation, 2.1.6 is the oldest
-version the adapter builds against.
+`ModbusTcpClient.sendRaw` for the `raw` operation, the adapter needs 2.1.6;
+because of the byte values of FC06 and the exception for a lost connection
+it builds against 2.2.0 and later only.
 
 **Events.** `request` events are printed by `Device`, after the request was
 served or rejected, so a request answered with an exception is reported too.
@@ -85,9 +87,9 @@ Error mapping:
 | the connect future fails or does not complete in time | `connect-failed` |
 | `ModbusResponseException` | `exception` |
 | `TimeoutException` ("request timed out after N ms") | `timeout` |
-| its `ConnectionListener.onConnectionLost` fires while a request is pending, or an `IOException` | `connection-lost` |
-| `ModbusException` (empty PDU, another function code, malformed exception response), or a runtime exception from its response decoder (`BufferUnderflowException`) | `invalid-response` |
-| a response the library accepted but whose data length does not fit the request, or whose echo differs from the request (checked by the adapter, see below) | `invalid-response` |
+| `ModbusConnectionLostException` or `ModbusNotConnectedException`, its `ConnectionListener.onConnectionLost`, or an `IOException` | `connection-lost` |
+| `IllegalArgumentException`: the library validates a request before it sends it, and refuses an address range that runs past 65535 | `failed` |
+| `ModbusMalformedResponseException`: empty PDU, another function code, malformed exception response, a data length that does not fit the request, or an echo that differs from it | `invalid-response` |
 | responses that differ under `--repeat` | `failed` |
 
 ## What it cannot do
@@ -98,11 +100,13 @@ Error mapping:
 | `serverDiagnostics`, `serverReportServerId`, `serverFileRecord`, `serverFifoQueue`, `clientDiagnostics`, `clientReportServerId`, `clientReadFileRecord`, `clientWriteFileRecord`, `clientFifoQueue` | The library has no FC08, FC17, FC20, FC21 or FC24: no request or response class, in either role, only the raw hooks. The server answers them with exception 1 (11 for another unit identifier); the client refuses `diagnostics`, `report-server-id`, `read-file-record`, `write-file-record` and `read-fifo-queue` (exit 2, nothing sent). Writing the codecs in the adapter would be the adapter's implementation, not the library's. The fixture's `reportServerId`, `fileRecords` and `fifoQueues` are validated (exit 4 when invalid) but not served. |
 | `clientUnitIdCheck` | `ModbusTcpClient` matches a response to its request by transaction identifier only. A response with another unit identifier (or another protocol identifier) is accepted. Verified against a test peer that answers with the wrong unit identifier: the operation succeeds. |
 
-## Findings about the library (2.1.6)
+## Findings about the library (2.2.0)
 
 What the library's own server does, measured with `ReadWriteModbusServices`
 on a `ProcessImage` and nothing in front of it (unit identifier 1, holding
-registers 0 and 1 set), request and response PDUs in hex:
+registers 0 and 1 set), request and response PDUs in hex. Measured with
+2.1.6; the server code of 2.2.0 differs in FC06 only, whose value may now be
+of any length and is refused with exception 3 when it is not two bytes:
 
 | Request | PDU | Answer | Specification (V1.1b3) |
 |---|---|---|---|
@@ -147,23 +151,21 @@ In words:
    the whole address space; unknown addresses read as 0 and can be written.
 5. **Unknown unit identifiers: silence is the built-in behaviour**
    (`UnknownUnitIdException`). Exception 11 has to be thrown explicitly.
-6. **A subclass of `ReadWriteModbusServices` cannot refuse a write**: its
-   write methods narrow the `throws` clause of `ModbusServices` to
+6. **A subclass of `ReadWriteModbusServices` cannot refuse a write** other
+   than FC06: the other write methods narrow the `throws` clause of `ModbusServices` to
    `UnknownUnitIdException`.
-7. **The client lets a pending request time out when the connection closes.**
-   Nothing fails the pending promise on channel close; the caller gets
-   "request timed out" after the full timeout. The adapter races the response
-   against the transport's connection listener to report `connection-lost`
-   at once.
+7. **The client fails a pending request when the connection closes** since
+   2.2.0, with `ModbusConnectionLostException`; before, the request ran into
+   its timeout.
 8. **The client does not validate the MBAP header of a response** beyond the
    transaction identifier: unit identifier and protocol identifier are
    ignored (a response with another unit identifier is accepted). A response
    with an unknown transaction identifier is logged and dropped; the request
    then times out.
-9. **The client does not compare a write response with the request** (FC05,
-   FC06, FC15, FC16, FC22) and does not check that a read response has the
-   number of bytes the request asked for; it hands the decoded response over.
-   The adapter makes these comparisons when it builds the result document.
+9. **The client compares a response with its request** since 2.2.0: the echo
+   of FC05, FC06, FC15, FC16 and FC22, and the number of data bytes of a read
+   (`ModbusResponseValidator`). The adapter keeps its own comparison when it
+   builds the result document.
 10. **The transport defaults are for long-lived connections**:
     `connectPersistent=true` keeps trying after a failed connect and
     `reconnectLazy=false` reconnects as soon as the connection is lost.
@@ -181,7 +183,8 @@ In words:
 
 - Unit identifiers 0 and 255 are "another unit identifier": exception 11.
 - An address range that runs past 65535 (for example `--address 65535
-  --quantity 2`) is not a usage error: it is sent and the device answers.
+  --quantity 2`) is not a usage error, but the library refuses to send it:
+  `failed`, exit 1.
 - The fixture's `name` must equal the name of the directory it is in, as in
   `scripts/validate-fixtures.py`; otherwise exit 4.
 - After a failure under `--repeat`, `response` holds the last normal response

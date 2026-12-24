@@ -5,21 +5,20 @@ What is PyModbus and what is this adapter:
 
 - Framing, decoding, the transaction handling, the datastore (SimDevice /
   SimData), the execution of FC01..FC06, FC15, FC16, FC22, FC23 and FC43/14,
-  the request and response classes of FC08, FC17, FC20, FC21 and FC24 and
-  every response and exception response are PyModbus.
-- The adapter plugs into three documented extension points:
-    * ``custom_pdu``: request classes derived from the stock ones, whose
-      ``datastore_update`` adds the unit identifier rule, the exact bounds of
-      the two bit tables and the ``request`` event around the stock handler;
-      and one class per function code the fixture device does not have, which
-      answers "illegal function". PyModbus' own handlers of FC08, FC17,
-      FC20, FC21 and FC24 answer with built-in dummy data (a fixed record,
-      the queue 0, 1, 2, 3, "Pymodbus" as server ID); their
-      ``datastore_update`` is replaced by one that answers from the
-      fixture, built from the library's response classes.
+  the encoding of every response and the exception responses are PyModbus.
+- The adapter plugs into these extension points:
+    * ``DefinePDU.add``, the PDU registry: PDU classes derived from the stock
+      ones, whose ``build_response`` adds the unit identifier rule and the
+      exact bounds of the two bit tables around the stock handler; and one
+      class per function code the fixture device does not have, which answers
+      "illegal function". PyModbus' own handlers of FC08, FC17, FC20, FC21
+      and FC24 answer with built-in counters or dummy data (a fixed record,
+      the queue 0, 1, 2, 3, "Pymodbus" as server ID); they are replaced by
+      handlers that answer from the fixture with the library's PDU classes.
     * ``SimDevice(action=...)``: the exact bounds of the coil table for
       writes.
-    * ``trace_connect`` (per connection) for the connection events.
+    * ``trace_connect``, ``trace_packet`` and ``trace_pdu`` (per connection)
+      for the connection and request events.
 """
 
 from __future__ import annotations
@@ -31,10 +30,8 @@ import signal
 import sys
 
 from pymodbus.constants import ExcCodes
-from pymodbus.exceptions import NoSuchIdException
-from pymodbus.pdu import DecodePDU, ExceptionResponse, ModbusPDU
-from pymodbus.pdu import bit_message, diag_message, file_message, mei_message, other_message, register_message
-from pymodbus.pdu.device import ModbusDeviceIdentification
+from pymodbus.pdu import DefinePDU, FileRecord, ModbusControlBlock, ModbusDeviceIdentification, ModbusPdu
+from pymodbus.pdu import data_message, diag_message, other_message
 from pymodbus.server import ModbusTcpServer
 from pymodbus.simulator import DataType, SimData, SimDevice
 
@@ -42,8 +39,6 @@ from . import ADAPTER
 from .fixture import Fixture, FixtureError, load
 
 SERVER_FUNCTIONS = [1, 2, 3, 4, 5, 6, 8, 15, 16, 17, 20, 21, 22, 23, 24, 43]
-MEI_READ_DEVICE_IDENTIFICATION = 0x0E
-RETURN_QUERY_DATA = 0x0000
 MAX_FILE_RESPONSE_BYTES = 0xF5  # byte count of an FC20 response (specification 6.14)
 MAX_RECORD_NUMBER = 9999
 
@@ -109,14 +104,18 @@ class Device:
             self.unit_id,
             simdata=(bits("coils"), bits("discreteInputs"), registers("holdingRegisters"), registers("inputRegisters")),
             action=self.action,
+            mcb=ModbusControlBlock(identity=ModbusDeviceIdentification(info=dict(self.fixture.objects)))
+            if self.fixture.has_identification else None,
         )
 
 
 class Served:
-    """Mixin for the request classes registered with ``custom_pdu``.
+    """Mixin for the PDU classes registered with ``DefinePDU.add``.
 
-    Wraps the stock ``datastore_update``: unit identifier rule first, then
-    the request-specific check, then PyModbus, then the ``request`` event.
+    PyModbus has one class per function for the request and the response: a
+    handler turns the request into the response in place. The mixin wraps the
+    stock ``build_response``: unit identifier rule first, then the
+    request-specific check, then PyModbus or the adapter's own ``respond``.
     """
 
     device: Device  # set once before the server starts
@@ -129,42 +128,24 @@ class Served:
         """A check that comes before the stock handler."""
         return None
 
-    def adjust(self, response: ModbusPDU) -> None:
-        """Adjust the stock response."""
-
-    async def respond(self, context, device_id: int) -> ModbusPDU:
+    async def respond(self, v_get, v_set) -> ModbusPdu:
         """The response: the stock handler, unless a class answers itself."""
-        return await super().datastore_update(context, device_id)  # type: ignore[misc]
+        return await super().build_response(v_get, v_set)  # type: ignore[misc]
 
-    def exception(self, code: ExcCodes) -> ModbusPDU:
-        return ExceptionResponse(self.function_code, code)
+    def answered(self) -> ModbusPdu:
+        """This PDU as the response, for a class that answers itself."""
+        self.is_request = False
+        return self  # type: ignore[return-value]
 
-    def report(self, unit_id: int, exception: int | None) -> None:
-        event = {"event": "request", "unitId": unit_id, "function": self.function_code}
-        event.update(self.describe())
-        event["exception"] = exception
-        emit(event)
-
-    async def datastore_update(self, context, device_id: int) -> ModbusPDU:
-        if device_id != self.device.unit_id:
-            # PyModbus turns this exception into exception response 11
-            # (gateway target device failed to respond).
-            self.report(device_id, int(ExcCodes.GATEWAY_NO_RESPONSE))
-            raise NoSuchIdException(f"unit identifier {device_id} is not {self.device.unit_id}")
+    async def build_response(self, v_get, v_set) -> ModbusPdu:
+        if self.dev_id != self.device.unit_id:
+            # Only unit identifier 0 gets here: PyModbus serves it with its
+            # first device, and answers any other one itself.
+            return self.respondExp(ExcCodes.GATEWAY_NO_RESPONSE)
         code = self.precheck()
         if code is not None:
-            response: ModbusPDU = ExceptionResponse(self.function_code, code)
-        else:
-            try:
-                response = await self.respond(context, device_id)
-            except Exception:
-                # PyModbus answers an error of a stock handler with exception 4.
-                self.report(device_id, int(ExcCodes.DEVICE_FAILURE))
-                raise
-            if not response.isError():
-                self.adjust(response)
-        self.report(device_id, int(response.exception_code) if response.isError() else None)
-        return response
+            return self.respondExp(code)
+        return await self.respond(v_get, v_set)
 
 
 class ReadBits(Served):
@@ -179,11 +160,11 @@ class ReadBits(Served):
         return None
 
 
-class ReadCoils(ReadBits, bit_message.ReadCoilsRequest):
+class ReadCoils(ReadBits, data_message.PDUreadCoils):
     pass
 
 
-class ReadDiscreteInputs(ReadBits, bit_message.ReadDiscreteInputsRequest):
+class ReadDiscreteInputs(ReadBits, data_message.PDUreadDiscreteInputs):
     pass
 
 
@@ -194,40 +175,40 @@ class ReadRegisters(Served):
         return {"address": self.address, "quantity": self.count}
 
 
-class ReadHoldingRegisters(ReadRegisters, register_message.ReadHoldingRegistersRequest):
+class ReadHoldingRegisters(ReadRegisters, data_message.PDUreadHoldingRegisters):
     pass
 
 
-class ReadInputRegisters(ReadRegisters, register_message.ReadInputRegistersRequest):
+class ReadInputRegisters(ReadRegisters, data_message.PDUreadInputRegisters):
     pass
 
 
-class WriteSingleCoil(Served, bit_message.WriteSingleCoilRequest):
+class WriteSingleCoil(Served, data_message.PDUwriteSingleCoil):
     def describe(self):
         return {"address": self.address, "quantity": 1, "bits": [bool(b) for b in self.bits[:1]]}
 
 
-class WriteSingleRegister(Served, register_message.WriteSingleRegisterRequest):
+class WriteSingleRegister(Served, data_message.PDUwriteSingleRegister):
     def describe(self):
         return {"address": self.address, "quantity": 1, "registers": list(self.registers[:1])}
 
 
-class WriteMultipleCoils(Served, bit_message.WriteMultipleCoilsRequest):
+class WriteMultipleCoils(Served, data_message.PDUwriteMultipleCoils):
     def describe(self):
         return {"address": self.address, "quantity": self.count, "bits": [bool(b) for b in self.bits]}
 
 
-class WriteMultipleRegisters(Served, register_message.WriteMultipleRegistersRequest):
+class WriteMultipleRegisters(Served, data_message.PDUwriteMultipleRegisters):
     def describe(self):
         return {"address": self.address, "quantity": self.count, "registers": list(self.registers)}
 
 
-class MaskWriteRegister(Served, register_message.MaskWriteRegisterRequest):
+class MaskWriteRegister(Served, data_message.PDUmaskWriteRegister):
     def describe(self):
         return {"address": self.address, "quantity": 1, "andMask": self.and_mask, "orMask": self.or_mask}
 
 
-class NothingWrittenOnError:
+class ReadWriteMultipleRegisters(Served, data_message.PDUreadWriteMultipleRegisters):
     """FC23: undo the write when the request ends in an exception response.
 
     PyModbus writes first and reads afterwards, so a request whose write
@@ -237,178 +218,163 @@ class NothingWrittenOnError:
     datastore interface of the library.
     """
 
-    async def datastore_update(self, context, device_id: int) -> ModbusPDU:
-        before = None
-        if self.write_registers:
-            before = await context.async_getValues(device_id, 3, self.write_address, len(self.write_registers))
-        response = await super().datastore_update(context, device_id)  # type: ignore[misc]
+    def describe(self):
+        return {
+            "address": self.address,
+            "quantity": self.count,
+            "writeAddress": self.write_address,
+            "writeRegisters": list(self.registers),
+        }
+
+    async def respond(self, v_get, v_set):
+        before = await v_get(self.dev_id, 3, self.write_address, len(self.registers))
+        response = await super().respond(v_get, v_set)
         if response.isError() and isinstance(before, list):
-            await context.async_setValues(device_id, 16, self.write_address, before)
+            await v_set(self.dev_id, 16, self.write_address, before)
         return response
 
 
-class ReadWriteMultipleRegisters(Served, NothingWrittenOnError, register_message.ReadWriteMultipleRegistersRequest):
-    def describe(self):
-        return {
-            "address": self.read_address,
-            "quantity": self.read_count,
-            "writeAddress": self.write_address,
-            "writeRegisters": list(self.write_registers),
-        }
+class ReadDeviceIdentification(Served, diag_message.PDUreadDeviceInformation):
+    """FC43 with MEI type 14. PyModbus answers any other MEI type with
+    "illegal function" itself."""
 
-
-class EncapsulatedInterface(Served, mei_message.ReadDeviceInformationRequest):
-    """FC43. MEI type 14 is the stock Read Device Identification; any other
-    MEI type is not a function of the fixture device."""
-
-    def precheck(self):
-        if self.sub_function_code != MEI_READ_DEVICE_IDENTIFICATION:
-            return ExcCodes.ILLEGAL_FUNCTION
-        return None
-
-    def adjust(self, response):
+    async def respond(self, v_get, v_set):
         # PyModbus always announces conformity level 0x83; the fixture rule is
         # the level of the highest category the device has objects for.
-        response.conformity = self.device.conformity
+        self.conformity = self.device.conformity
+        return await super().respond(v_get, v_set)
 
 
-class Diagnostics(Served, diag_message.DiagnosticBase):
-    """FC08. Sub-function 0 (Return Query Data) echoes the request; every
-    other sub-function is not a function of the fixture device. PyModbus'
-    decoder keeps the data of sub-function 0 as bytes, unchanged."""
+class ReturnQueryData(Served, diag_message.PDUreturnQueryData):
+    """FC08 sub-function 0 echoes the request; every other sub-function is
+    not a function of the fixture device."""
 
-    async def respond(self, context, device_id):
-        if self.sub_function_code != RETURN_QUERY_DATA:
-            return self.exception(ExcCodes.ILLEGAL_FUNCTION)
-        data = self.message if isinstance(self.message, bytes) else b""
-        return diag_message.ReturnQueryDataResponse(message=data, dev_id=device_id, transaction_id=self.transaction_id)
+    @classmethod
+    def calculatePduSize(cls, is_request, data):
+        # PyModbus takes no request without data; the echo has no such rule.
+        return len(data) if len(data) >= 4 else 0
 
 
-class ReportServerId(Served, other_message.ReportDeviceIdRequest):
+class ReportServerId(Served, other_message.PDUreportDeviceId):
     """FC17 from the fixture: a one-byte server ID and the run indicator."""
 
-    async def respond(self, context, device_id):
+    async def respond(self, v_get, v_set):
         server_id, run = self.device.fixture.server_id
-        return other_message.ReportDeviceIdResponse(
-            identifier=bytes([server_id]), status=run, dev_id=device_id, transaction_id=self.transaction_id)
+        self.identifier = bytes([server_id])
+        self.status = run
+        return self.answered()
 
 
-class ReadFileRecord(Served, file_message.ReadFileRecordRequest):
+class ReadFileRecord(Served, other_message.PDUreadFileRecord):
     """FC20 on the fixture's files."""
 
-    async def respond(self, context, device_id):
+    async def respond(self, v_get, v_set):
         if not self.records:
-            return self.exception(ExcCodes.ILLEGAL_VALUE)
+            return self.respondExp(ExcCodes.ILLEGAL_VALUE)
         answers = []
         size = 0
         for record in self.records:
-            # The decoder builds FileRecord(record_length=<registers>), and
-            # FileRecord takes record_length as bytes and halves it: the
-            # number of registers requested is twice the field. An odd
-            # number never gets here (the decoder rejects it).
-            count = record.record_length * 2
+            count = record.record_length  # the decoder sets the number of registers
             if count < 1:
-                return self.exception(ExcCodes.ILLEGAL_VALUE)
+                return self.respondExp(ExcCodes.ILLEGAL_VALUE)
             size += 2 + 2 * count
             if size > MAX_FILE_RESPONSE_BYTES:
-                return self.exception(ExcCodes.ILLEGAL_VALUE)
+                return self.respondExp(ExcCodes.ILLEGAL_VALUE)
             records = self.device.files.get(record.file_number)
             first = record.record_number
             if records is None or first > MAX_RECORD_NUMBER or first + count > len(records):
-                return self.exception(ExcCodes.ILLEGAL_ADDRESS)
+                return self.respondExp(ExcCodes.ILLEGAL_ADDRESS)
             data = b"".join(value.to_bytes(2, "big") for value in records[first:first + count])
-            answers.append(file_message.FileRecord(record_data=data))
-        return file_message.ReadFileRecordResponse(records=answers, dev_id=device_id, transaction_id=self.transaction_id)
+            answers.append(FileRecord(record_data=data))
+        self.records = answers
+        return self.answered()
 
 
-class WriteFileRecord(Served, file_message.WriteFileRecordRequest):
+class WriteFileRecord(Served, other_message.PDUwriteFileRecord):
     """FC21 on the fixture's files: every sub-request is checked before any
     is written; the response is the echo of the request."""
 
-    async def respond(self, context, device_id):
+    async def respond(self, v_get, v_set):
         if not self.records:
-            return self.exception(ExcCodes.ILLEGAL_VALUE)
+            return self.respondExp(ExcCodes.ILLEGAL_VALUE)
         for record in self.records:
-            # Here the decoder sets record_length to the number of registers.
-            count = record.record_length
+            count = record.record_length  # the decoder sets the number of registers
             if count < 1 or len(record.record_data) != 2 * count:
-                return self.exception(ExcCodes.ILLEGAL_VALUE)
+                return self.respondExp(ExcCodes.ILLEGAL_VALUE)
             records = self.device.files.get(record.file_number)
             first = record.record_number
             if records is None or first > MAX_RECORD_NUMBER or first + count > len(records):
-                return self.exception(ExcCodes.ILLEGAL_ADDRESS)
+                return self.respondExp(ExcCodes.ILLEGAL_ADDRESS)
         for record in self.records:
             data = record.record_data
             values = [int.from_bytes(data[i:i + 2], "big") for i in range(0, len(data), 2)]
             self.device.files[record.file_number][record.record_number:record.record_number + len(values)] = values
-        return file_message.WriteFileRecordResponse(records=self.records, dev_id=device_id, transaction_id=self.transaction_id)
+        return self.answered()
 
 
-class ReadFifoQueue(Served, file_message.ReadFifoQueueRequest):
+class ReadFifoQueue(Served, other_message.PDUreadFifoQueue):
     """FC24 from the fixture's queues; reading does not empty a queue."""
 
-    async def respond(self, context, device_id):
+    async def respond(self, v_get, v_set):
         values = self.device.fifos.get(self.address)
         if values is None:
-            return self.exception(ExcCodes.ILLEGAL_ADDRESS)
-        return file_message.ReadFifoQueueResponse(values=list(values), dev_id=device_id, transaction_id=self.transaction_id)
+            return self.respondExp(ExcCodes.ILLEGAL_ADDRESS)
+        self.values = list(values)
+        return self.answered()
 
 
-class IllegalFunction(Served, ModbusPDU):
-    """A function code the fixture device does not have."""
+class IllegalFunction(Served, ModbusPdu):
+    """A function code, or a sub-function, the fixture device does not have.
+    The answer does not depend on the data, so every length is accepted."""
 
-    def decode(self, data: bytes) -> None:
-        """Nothing to decode: the answer does not depend on the data."""
+    @classmethod
+    def calculatePduSize(cls, is_request, data):
+        return len(data)
+
+    def from_bytes(self, data):
+        return None
 
     def precheck(self):
         return ExcCodes.ILLEGAL_FUNCTION
 
 
-def request_classes(fixture: Fixture) -> list:
-    """The classes for ``custom_pdu``: one per function code 1..127."""
+def register_classes(fixture: Fixture) -> None:
+    """Put a class for every function code 1..127 into PyModbus' registry."""
     classes = [
         ReadCoils, ReadDiscreteInputs, ReadHoldingRegisters, ReadInputRegisters,
         WriteSingleCoil, WriteSingleRegister, WriteMultipleCoils, WriteMultipleRegisters,
         MaskWriteRegister, ReadWriteMultipleRegisters,
-        Diagnostics, ReadFileRecord, WriteFileRecord, ReadFifoQueue,
+        ReadFileRecord, WriteFileRecord, ReadFifoQueue,
     ]
-    # custom_pdu copies only the table of function codes into the server's
-    # decoder; the table of sub-functions is global, and after decoding FC08
-    # the decoder replaces the request by the stock class of the
-    # sub-function. Registering the class for every known sub-function keeps
-    # it; an unknown sub-function stays with the class itself.
-    for sub_function, (_, response) in list(DecodePDU.pdu_sub_table.get(Diagnostics.function_code, {}).items()):
-        DecodePDU.add_sub_pdu(
-            type(f"Diagnostics{sub_function}", (Diagnostics,), {"sub_function_code": sub_function}), response)
+    # The stock classes of the other diagnostic sub-functions answer from
+    # built-in counters. A sub-function without a class is answered with
+    # "illegal function" by PyModbus, so only sub-function 0 is kept. The
+    # class of the function code picks the sub-function, so it comes last.
+    DefinePDU.pdu_sub_table[ReturnQueryData.function_code] = {}
+    classes.append(ReturnQueryData)
     if fixture.server_id is not None:
         classes.append(ReportServerId)
     if fixture.has_identification:
-        classes.append(EncapsulatedInterface)
-        # custom_pdu replaces the class of a function code; the decoder then
-        # looks the MEI type up in the table of sub-functions, which is this
-        # registration.
-        DecodePDU.add_sub_pdu(EncapsulatedInterface, mei_message.ReadDeviceInformationResponse)
+        classes.append(ReadDeviceIdentification)
     served = {cls.function_code for cls in classes}
-    # Without a class of its own PyModbus cannot decode the request and
-    # answers with function code 0x80 instead of the request's + 0x80; and
-    # the stock classes for diagnostics, file records, FIFO and so on are not
-    # functions of the fixture device.
+    # The stock classes for exception status, event counters and so on are
+    # not functions of the fixture device.
     for function in range(1, 128):
         if function not in served:
             classes.append(type(f"IllegalFunction{function}", (IllegalFunction,), {"function_code": function}))
-    return classes
+    for cls in classes:
+        DefinePDU.add(cls)
 
 
 class Server(ModbusTcpServer):
-    """ModbusTcpServer with connection events that carry the peer address."""
-
-    def __init__(self, *args, **kwargs) -> None:
-        self.last_packet = b""
-        super().__init__(*args, trace_packet=self.on_packet, trace_pdu=self.on_pdu, **kwargs)
+    """ModbusTcpServer with connection events that carry the peer address and
+    an event for every request."""
 
     def callback_new_connection(self):
         handler = super().callback_new_connection()
         peer = {"value": "unknown"}
+        requests: dict[int, dict] = {}  # transaction identifier -> fields of the request event
+        frame = {"last": b""}
 
         def on_connect(connected: bool) -> None:
             if connected:
@@ -420,41 +386,45 @@ class Server(ModbusTcpServer):
             else:
                 emit({"event": "connection-closed", "peer": peer["value"]})
 
-        handler.trace_connect = on_connect
-        return handler
+        def on_packet(sending: bool, data: bytes) -> bytes:
+            if not sending:
+                frame["last"] = bytes(data)
+            return data
 
-    def on_packet(self, sending: bool, data: bytes) -> bytes:
-        if not sending:
-            self.last_packet = bytes(data)
-        return data
-
-    def on_pdu(self, sending: bool, pdu: ModbusPDU) -> ModbusPDU:
-        # A request PyModbus could not decode (too short, or a quantity its
-        # decoder rejects) is answered by the library itself, synchronously
-        # in the receive path, with function code 0x80 and exception 1. It
-        # never reaches a request class, so its event is printed here.
-        if sending and pdu.function_code == 0x80:
+        def on_pdu(sending: bool, pdu: ModbusPdu) -> ModbusPdu:
+            if not sending:
+                # A handler turns the request into the response in place, so
+                # what the event says about the request is taken here.
+                requests[pdu.transaction_id] = {
+                    "function": pdu.function_code & 0x7F,
+                    **(pdu.describe() if isinstance(pdu, Served) else {}),
+                }
+                return pdu
             event = {"event": "request", "unitId": pdu.dev_id}
-            if len(self.last_packet) >= 8:
-                event["function"] = self.last_packet[7]
-            event["exception"] = int(pdu.exception_code)
+            fields = requests.pop(pdu.transaction_id, None)
+            if fields is not None:
+                event.update(fields)
+            elif len(frame["last"]) >= 8:
+                # PyModbus could not frame the request (a length or a
+                # sub-function it does not know) and answers it while it
+                # receives, without a request PDU.
+                event["function"] = frame["last"][7]
+            event["exception"] = int(pdu.exception_code) if pdu.isError() else None
             emit(event)
-        return pdu
+            return pdu
+
+        handler.trace_connect = on_connect
+        handler.trace_packet = on_packet
+        handler.trace_pdu = on_pdu
+        return handler
 
 
 async def serve(fixture: Fixture, bind_address: str, port: int, ready_file: str) -> int:
     device = Device(fixture)
     Served.device = device
-    identity = None
-    if fixture.has_identification:
-        identity = ModbusDeviceIdentification(info=dict(fixture.objects))
+    register_classes(fixture)
     try:
-        server = Server(
-            device.simdevice(),
-            identity=identity,
-            address=(bind_address, port),
-            custom_pdu=request_classes(fixture),
-        )
+        server = Server(device.simdevice(), address=(bind_address, port))
         await server.serve_forever(background=True)
     except (RuntimeError, OSError, TypeError, ValueError) as exc:
         print(f"modbus-interop: cannot listen on {bind_address}:{port}: {exc}", file=sys.stderr)

@@ -21,6 +21,34 @@ manual workflow and no releases (`own/go-modbus/README.md`).
 
 ---
 
+## v0.5.0
+
+**Date:** 2026-12-24
+
+**Previous release:** v0.4.2
+
+## Summary
+
+The PyModbus and digitalpetri/modbus references move to releases that changed their interfaces, and their adapters are ported. The PyModbus server now answers a wrong quantity as the specification asks. The contract (1.2), the fixtures and the exit codes are unchanged.
+
+## Changes
+
+### Changed
+
+- **PyModbus 3.16.1 to 3.17.0.** The adapter is ported to the new PDU layer: one class per function for the request and the response, registered with `DefinePDU.add`. What changes for a consumer of the `pymodbus` image:
+  - The server answers a quantity of 0 or above the maximum with exception 3, and declares `serverQuantityCheck`; before, it answered `80 01`. The `serverQuantityCheck` cases now run against it.
+  - It answers FC05 with a value other than `0000` and `FF00`, and FC15 with more than 1968 coils, with exception 3; before, it served them.
+  - It serves FC20 for an odd number of registers, and answers every request of several in one TCP segment.
+  - A request whose length does not fit its function is answered with the function code of the request plus `0x80` and exception 1; before, `80 01`.
+- **digitalpetri/modbus 2.1.6 to 2.2.0.** The adapter follows the byte values of FC06 and the new exceptions: a lost connection is `connection-lost` from the library itself, and a request whose address range runs past 65535 ends in `failed`, because the library no longer sends it. The server answers FC06 with a value that is not two bytes with exception 3. Netty 4.1.139.Final, netty-channel-fsm 1.0.4, slf4j 2.0.20.
+- `debian:trixie-slim` and `golang:1.27.2-trixie` are pinned to their current digests.
+- `own/go-modbus` (not in this release) builds against go-modbus v1.35.1 locally; the image takes the latest go-modbus release, as before.
+
+### Documentation
+
+- `docs/COMPATIBILITY.md` and the READMEs of both adapters: the findings about both libraries, measured again.
+
+---
 ## v0.4.2
 
 **Date:** 2026-11-16

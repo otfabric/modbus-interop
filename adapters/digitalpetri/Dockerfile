@@ -22,7 +22,7 @@ FROM ${BASE_REGISTRY}/maven:3.9.16-eclipse-temurin-25-noble@${MAVEN_DIGEST} AS b
 
 # The release pin: com.digitalpetri.modbus:modbus-tcp on Maven Central.
 # "make candidate-digitalpetri CANDIDATE_VERSION=..." overrides it.
-ARG UPSTREAM_VERSION=2.1.6
+ARG UPSTREAM_VERSION=2.2.0
 
 WORKDIR /build
 COPY adapters/digitalpetri/pom.xml .

@@ -219,10 +219,12 @@ final class Device implements RawModbusTcpServices {
             ModbusRequestContext context, int unit, WriteSingleRegisterRequest request)
             throws ModbusResponseException, UnknownUnitIdException {
         JsonObject event = event(unit, 6, request.address(), 1);
-        JsonArray registers = new JsonArray();
-        registers.add(request.value());
-        event.add("registers", registers);
+        event.add("registers", words(request.value()));
         return answer(event, () -> {
+            // The library takes a value of any length; a register is two bytes (V1.1b3, 6.6).
+            if (request.value().length != 2) {
+                throw new ModbusResponseException(6, ILLEGAL_DATA_VALUE);
+            }
             block(6, request.address(), 1, holdingAddress, holdingCount);
             return services.writeSingleRegister(context, unit, request);
         });

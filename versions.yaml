@@ -3,7 +3,7 @@
 # The Dockerfiles are the source of truth for a build:
 # scripts/check-versions.sh fails when this file disagrees with them.
 
-interop_version: "0.4.2"
+interop_version: "0.5.0"
 contract_version: "1.2"        # docs/CONTAINER_CONTRACT.md, schemaVersion of every document
 fixture_schema: "1.1"          # fixtures/schema/modbus-fixture.schema.json
 
@@ -30,9 +30,10 @@ implementations:
     upstream: "PyModbus"
     repository: "https://github.com/pymodbus-dev/pymodbus"
     artifact: "pypi:pymodbus"
-    version: "3.16.1"
-    revision: "804ae510d400e7690d86c8a1f648fa3f6c940330"   # tag v3.16.1; information, the build installs the wheel
-    wheel_sha256: "bb433f7417280bdea1190d95495aa6fb8e1fa8e0d720c436922b270bc378024c"
+    version: "3.17.0"
+    revision: "99a96d2a1f093d9e25f05f8ec2f9e98c68cf9d71"   # tag v3.17.0; information, the build installs the wheel
+    wheel_sha256: "92f26f6e7b3a1322b37e15c0a824e5a5d3eb193a146ca7314c354b3ac777e090"
+    minimum: "3.17.0"            # the PDU classes the adapter derives from are new in this release
     license: "BSD-3-Clause"
     language: "Python"
     independent_engine: true
@@ -43,9 +44,9 @@ implementations:
     upstream: "digitalpetri/modbus"
     repository: "https://github.com/digitalpetri/modbus"
     artifact: "com.digitalpetri.modbus:modbus-tcp"
-    version: "2.1.6"
-    revision: "0599935194c38c54c540293de2501ad3fe47da50"   # tag v2.1.6; information, the build fetches Maven artifacts
-    minimum: "2.1.6"             # the raw request hooks the adapter uses are new in this release
+    version: "2.2.0"
+    revision: "f94f45d8a4b84a431162e9e6c824e1e0e5066ff5"   # tag v2.2.0; information, the build fetches Maven artifacts
+    minimum: "2.2.0"             # register values as bytes and the exception for a lost connection are new in this release
     license: "EPL-2.0"
     language: "Java"
     independent_engine: true
@@ -152,11 +153,11 @@ base_images:
   # build arguments.
   debian:
     image: "docker.io/library/debian:trixie-slim"
-    digest: "sha256:f6b08b09a05725f9431502d3b5714f5c4576e82c1a84fa1debe0c24a7e0c3ec4"
+    digest: "sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979"
     used_by: [libmodbus, tokiomodbus, modbusesp, otfabric]
   golang:
     image: "docker.io/library/golang:1.27.2-trixie"
-    digest: "sha256:e58d6f83b3416618d8bcac2b3dde1b7f7e3c4a77d25e88637f8bbae81536c48d"
+    digest: "sha256:47667934874913a449b96faa7ef4777fa285d9ec29126ee80ed61c45b7cccf0e"
     used_by: [otfabric]
   python:
     image: "docker.io/library/python:3.14.8-slim-trixie"
